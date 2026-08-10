@@ -1435,6 +1435,13 @@ class FlashVSRNodeInitPipe:
             else:
                 precision = "fp16"
                 log("Defaulting to fp16.", message_type='info', icon="⚙️")
+
+        # PR #82 compatibility port: SM75 has no native BF16 support.
+        # Keep an explicitly selected BF16 value from reaching the model on
+        # Turing-class CUDA devices such as RTX 2060 / RTX 2060 Super.
+        if _device.startswith("cuda") and precision == "bf16" and torch.cuda.get_device_capability(_device)[0] < 8:
+            log("BF16 is not supported on this CUDA device; using FP16.", message_type='warning', icon="⚠️")
+            precision = "fp16"
             
         dtype_map = {
             "fp32": torch.float32,

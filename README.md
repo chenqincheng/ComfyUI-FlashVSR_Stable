@@ -22,6 +22,16 @@ Registry Link: https://registry.comfy.org/publishers/naxci1/nodes/ComfyUI-FlashV
 - **🛡️ OOM Protection**: Automatic recovery with progressive fallback (tiled VAE → tiled DiT → chunking)
 - **🔧 Unified Pipeline**: All modes share optimized processing logic
 
+### SM75 / RTX 20-series compatibility
+
+This fork ports the SM75 safety behavior from
+[lihaoyun6/ComfyUI-FlashVSR_Ultra_Fast PR #82](https://github.com/lihaoyun6/ComfyUI-FlashVSR_Ultra_Fast/pull/82).
+On CUDA devices below SM80, the node forces BF16 requests to FP16 and replaces
+the Sparse Sage attention kernel with a PyTorch SDPA sparse-block fallback.
+This preserves the block mask but is slower than the specialized kernels.
+It is an experimental compatibility path: test a short clip first and do not
+expect the A100 performance figures from the official FlashVSR project.
+
 ---
 
 ## 📋 Quick Links
