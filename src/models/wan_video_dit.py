@@ -257,12 +257,45 @@ def flash_attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, num_heads
             ).unsqueeze(0)
             x = rearrange(x, "b s n d -> b s (n d)", n=num_heads)
         else:
-            x = sparse_sageattn(
-                q, k, v,
-                mask_id=base_blockmask.to(torch.int8),
-                is_causal=False,
-                tensor_layout="HND"
-            )
+            # PR #82 compatibility port: Sparse Sage kernels are not reliable
+            # on SM75. Preserve FlashVSR's sparse block mask but execute each
+            # block with PyTorch SDPA instead of falling back to dense attention.
+            use_sparse_sage = not q.is_cuda or torch.cuda.get_device_capability(q.device)[0] >= 8
+            if use_sparse_sage:
+                try:
+                    x = sparse_sageattn(
+                        q, k, v,
+                        mask_id=base_blockmask.to(torch.int8),
+                        is_causal=False,
+                        tensor_layout="HND"
+                    )
+                except RuntimeError as error:
+                    if "PassManager::run failed" not in str(error):
+                        raise
+                    use_sparse_sage = False
+            if not use_sparse_sage:
+                mask = base_blockmask.bool()
+                x = torch.empty_like(q)
+                for batch_index in range(q.shape[0]):
+                    for head_index in range(q.shape[1]):
+                        for query_block in range(mask.shape[-2]):
+                            query_start = query_block * 128
+                            query_end = min(query_start + 128, seqlen)
+                            if query_start >= query_end:
+                                break
+                            key_blocks = torch.nonzero(mask[batch_index, head_index, query_block], as_tuple=False).flatten().tolist()
+                            if not key_blocks:
+                                key_blocks = range(mask.shape[-1])
+                            key_indices = torch.cat([
+                                torch.arange(key_block * 64, min((key_block + 1) * 64, seqlen_kv), device=q.device)
+                                for key_block in key_blocks
+                                if key_block * 64 < seqlen_kv
+                            ])
+                            x[batch_index:batch_index + 1, head_index:head_index + 1, query_start:query_end] = F.scaled_dot_product_attention(
+                                q[batch_index:batch_index + 1, head_index:head_index + 1, query_start:query_end],
+                                k[batch_index:batch_index + 1, head_index:head_index + 1, key_indices],
+                                v[batch_index:batch_index + 1, head_index:head_index + 1, key_indices],
+                            )
             x = rearrange(x, "b n s d -> b s (n d)", n=num_heads)
     elif compatibility_mode:
         q = rearrange(q, "b s (n d) -> b n s d", n=num_heads)
@@ -284,7 +317,7 @@ def flash_attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, num_heads
         v = rearrange(v, "b s (n d) -> b s n d", n=num_heads)
         x = flash_attn.flash_attn_func(q, k, v)
         x = rearrange(x, "b s n d -> b s (n d)", n=num_heads)
-    elif SAGE_ATTN_AVAILABLE:
+    elif SAGE_ATTN_AVAILABLE and (not q.is_cuda or torch.cuda.get_device_capability(q.device)[0] >= 8):
         q = rearrange(q, "b s (n d) -> b n s d", n=num_heads)
         k = rearrange(k, "b s (n d) -> b n s d", n=num_heads)
         v = rearrange(v, "b s (n d) -> b n s d", n=num_heads)
@@ -861,4 +894,3 @@ class WanModelStateDictConverter:
         else:
             config = {}
         return state_dict, config
-    
