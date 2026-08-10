@@ -32,6 +32,11 @@ This preserves the block mask but is slower than the specialized kernels.
 It is an experimental compatibility path: test a short clip first and do not
 expect the A100 performance figures from the official FlashVSR project.
 
+For RTX 20-series/Turing testing, install `requirements-sm75.txt` instead of
+`requirements.txt`. It deliberately excludes FlashAttention, SageAttention,
+and Block-Sparse Attention because the SM75 path uses PyTorch SDPA rather than
+those architecture-specific kernels.
+
 ---
 
 ## 📋 Quick Links
